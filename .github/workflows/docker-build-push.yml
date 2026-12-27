@@ -1,48 +1,66 @@
 name: Build and Push Docker Image
 
-# 触发条件：当推送到 main 分支或创建标签时执行
 on:
   push:
     branches: [ "master" ]
-    tags: [ "v*.*.*" ]  # 匹配类似 v1.0.0 的标签
   pull_request:
     branches: [ "master" ]
+  schedule:
+    - cron: "17 3 * * 1"   # weekly: pick up new AriaNg releases and Alpine patches
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
 
 jobs:
   build-and-push:
-    runs-on: ubuntu-latest  # 使用 Ubuntu 环境
+    runs-on: ubuntu-latest
+    env:
+      PUSH: ${{ github.event_name != 'pull_request' }}
+      HUB_USER: ${{ secrets.DOCKER_HUB_USERNAME }}
     steps:
-      # 步骤 1：拉取 GitHub 仓库代码
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      # 步骤 2：设置 Docker 构建环境
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+      - name: Resolve latest AriaNg release and image tags
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          ver=$(gh api repos/mayswind/AriaNg/releases/latest --jq .tag_name)
+          [ -n "$ver" ] || { echo "could not resolve AriaNg version"; exit 1; }
+          owner=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')
+          tags="ghcr.io/$owner/aria2-ariang-docker:latest,ghcr.io/$owner/aria2-ariang-docker:$ver"
+          if [ -n "$HUB_USER" ]; then
+            tags="$tags,$HUB_USER/aria2-ariang-docker:latest"
+          fi
+          echo "ARIANG_VERSION=$ver"
+          echo "ariang=$ver" >> "$GITHUB_OUTPUT"
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
 
-      # 步骤 3：登录 Docker Hub
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        if: env.PUSH == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Login to Docker Hub
+        if: env.PUSH == 'true' && env.HUB_USER != ''
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKER_HUB_USERNAME }}
           password: ${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}
 
-      # 步骤 4：提取镜像标签（支持分支和标签触发）
-      - name: Extract metadata (tags, labels)
-        id: meta
-        uses: docker/metadata-action@v5
+      - name: Build and push
+        uses: docker/build-push-action@v6
         with:
-          images: ${{ secrets.DOCKER_HUB_USERNAME }}/aria2-ariang-docker  # 替换为你的 Docker Hub 仓库名
-          tags: |
-            type=ref,event=branch  # 分支触发时，标签为分支名（如 main）
-            type=semver,pattern={{version}}  # 标签触发时，标签为版本号（如 v1.0.0 → 1.0.0）
-            type=semver,pattern={{major}}.{{minor}}  # 标签触发时，额外添加主版本标签（如 1.0）
-
-      # 步骤 5：构建并推送 Docker 镜像
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v5
-        with:
-          context: .  # Dockerfile 所在目录（当前目录）
-          push: true  # 推送镜像到 Docker Hub
-          tags: ${{ secrets.DOCKER_HUB_USERNAME }}/aria2-ariang-docker:latest
-          labels: ${{ steps.meta.outputs.labels }}  # 附加元数据标签
+          context: .
+          platforms: linux/amd64
+          push: ${{ env.PUSH == 'true' }}
+          build-args: ARIANG_VERSION=${{ steps.meta.outputs.ariang }}
+          tags: ${{ steps.meta.outputs.tags }}

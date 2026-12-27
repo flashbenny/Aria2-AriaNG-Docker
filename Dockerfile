@@ -1,30 +1,33 @@
-#Pull the base image
-FROM amd64/alpine:latest
+# Alpine base; override ALPINE_VERSION (e.g. 3.18) if a newer musl misbehaves on an old NAS kernel
+ARG ALPINE_VERSION=latest
+FROM alpine:${ALPINE_VERSION}
 
-MAINTAINER <Benny.Flash>
-#Image Info
+ARG ARIANG_VERSION=1.3.15
+
 LABEL Platform="DSM" \
       Name="Aria2" \
-      Ver="1.37.0" \
       WebUI="AriaNG" \
-      WebUIVer="1.3.13"
+      WebUIVer="${ARIANG_VERSION}" \
+      org.opencontainers.image.source="https://github.com/flashbenny/Aria2-AriaNG-Docker"
 
 WORKDIR /
 
 RUN apk add --no-cache aria2 darkhttpd wget unzip && \
-    mkdir /conf /download /AriaNG && \
-    wget -c https://github.com/mayswind/AriaNg/releases/download/1.3.13/AriaNg-1.3.13.zip -O ariaNG.zip && \
-    unzip -o -d /AriaNG ariaNG.zip && \
+    mkdir -p /conf /download /AriaNG /etc/aria2 && \
+    wget -q "https://github.com/mayswind/AriaNg/releases/download/${ARIANG_VERSION}/AriaNg-${ARIANG_VERSION}.zip" -O /tmp/ariang.zip && \
+    unzip -o -d /AriaNG /tmp/ariang.zip && \
     apk del wget unzip && \
-    rm -rf ariaNG.zip
+    rm /tmp/ariang.zip
 
-COPY aria2.conf /conf/aria2.conf
-COPY aria2ui.sh /conf/aria2ui.sh
+# Defaults live outside /conf (a user volume) so upgrades never get shadowed by stale copies
+COPY aria2.conf /etc/aria2/aria2.conf.default
+COPY aria2ui.sh /usr/local/bin/aria2ui.sh
 
-RUN chmod +x /conf/aria2ui.sh
+RUN chmod +x /usr/local/bin/aria2ui.sh
 
-VOLUME ["/conf", "/download", "/AriaNG"]
+# /AriaNG is deliberately not a volume: the web UI ships with the image
+VOLUME ["/conf", "/download"]
 
 EXPOSE 6800 18800 6901
 
-CMD ["/conf/aria2ui.sh"]
+CMD ["/usr/local/bin/aria2ui.sh"]
