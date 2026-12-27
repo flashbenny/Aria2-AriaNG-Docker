@@ -62,6 +62,14 @@ fi
 log "Update available: AriaNg ${cur_ver:-unknown} -> ${new_ver:-unknown}"
 [ "$CHECK" = 1 ] && exit 0
 
+# Recreating only carries mounts/network/restart policy; a custom command or entrypoint
+# (e.g. --rpc-secret passed at launch) would be silently dropped, so refuse before touching anything
+for f in Cmd Entrypoint; do
+    c=$(docker inspect -f "{{json .Config.$f}}" "$NAME")
+    i=$(docker image inspect -f "{{json .Config.$f}}" "$cur_id" 2>/dev/null) || i=unknown
+    [ "$c" = "$i" ] || die "$NAME was started with a custom $f (not shown: it may hold secrets); this script cannot carry it over"
+done
+
 stat=$(rpc aria2.getGlobalStat)
 active=$(printf '%s' "$stat" | sed -n 's/.*"numActive":"\([0-9]*\)".*/\1/p')
 waiting=$(printf '%s' "$stat" | sed -n 's/.*"numWaiting":"\([0-9]*\)".*/\1/p')
